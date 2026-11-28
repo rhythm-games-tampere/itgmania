@@ -1,5 +1,7 @@
 # Prep options that are needed for each platform.
 
+option(WITH_NFC "Enable libnfc profile switching" ON)
+
 # This option quiets warnings that are a part of external projects.
 option(WITH_EXTERNAL_WARNINGS
        "Build with warnings for all components, not just StepMania." OFF)

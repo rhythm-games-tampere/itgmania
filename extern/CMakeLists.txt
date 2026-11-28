@@ -18,3 +18,4 @@ include(CMakeProject-lsqlite3.cmake)
 
 # External projects
 include(CMakeProject-libusb.cmake)
+include(CMakeProject-libnfc.cmake)

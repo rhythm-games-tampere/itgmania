@@ -73,6 +73,10 @@ else()
                  ${SMDATA_ALL_FILES_HPP})
 endif()
 
+if(WITH_NFC)
+  target_compile_definitions("${SM_EXE_NAME}" PRIVATE WITH_NFC)
+endif()
+
 set_property(TARGET "${SM_EXE_NAME}" PROPERTY CXX_STANDARD 17)
 set_property(TARGET "${SM_EXE_NAME}" PROPERTY CXX_STANDARD_REQUIRED ON)
 set_property(TARGET "${SM_EXE_NAME}" PROPERTY CXX_EXTENSIONS ON)
@@ -387,6 +391,10 @@ set_property(TARGET "${SM_EXE_NAME}" PROPERTY FOLDER "Internal Libraries")
 
 list(APPEND SMDATA_LINK_LIB "lua-5.1" "miniz")
 
+if(WITH_NFC)
+  list(APPEND SMDATA_LINK_LIB nfc)
+endif()
+
 list(APPEND SMDATA_LINK_LIB "mad"
                             "pcre"
                             "glew"
@@ -499,7 +507,7 @@ else() # Unix / Linux TODO: Remember to find and locate the zip archive files.
     list(APPEND SMDATA_LINK_LIB ${LIBXTST_LIBRARY})
   endif()
 
-  list(APPEND SMDATA_LINK_LIB ${LIBUSB_LIBRARY})
+  list(APPEND SMDATA_LINK_LIB usb-1.0)
 
   list(APPEND SMDATA_LINK_LIB ${XRANDR_LIBRARIES} ${XINERAMA_LIBRARIES})
 
@@ -526,8 +534,6 @@ else()
     if(X11_FOUND)
       list(APPEND SM_INCLUDE_DIRS "${X11_INCLUDE_DIR}")
     endif()
-
-    list(APPEND SM_INCLUDE_DIRS "${LIBUSB_INCLUDE_DIR}")
   endif()
 endif()
 

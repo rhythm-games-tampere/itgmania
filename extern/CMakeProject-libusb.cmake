@@ -1,26 +1,12 @@
-# Build and statically link libusb project
-
-# libusb is currently used by Linux, but we need to test it under windows too
-# and it should work
-if(NOT LINUX)
+if(NOT LINUX AND NOT WITH_NFC)
   return()
 endif()
 
-set(LIBUSB_SOURCE_DIR "${SM_EXTERN_DIR}/libusb")
-
-sm_get_forwarded_toolchain_args(LIBUSB_FORWARD_ARGS)
-
-include(ExternalProject)
-ExternalProject_Add(
-  libusb
-
-  SOURCE_DIR "${LIBUSB_SOURCE_DIR}"
-  LIST_SEPARATOR "|"
-  CMAKE_ARGS ${LIBUSB_FORWARD_ARGS}
-  INSTALL_COMMAND ""
-  BUILD_BYPRODUCTS "<BINARY_DIR>/libusb-1.0.a"
-)
-
-ExternalProject_Get_Property(libusb SOURCE_DIR BINARY_DIR)
-set(LIBUSB_INCLUDE_DIR "${SOURCE_DIR}/libusb/libusb" CACHE INTERNAL "libusb include")
-set(LIBUSB_LIBRARY "${BINARY_DIR}/libusb-1.0.a" CACHE INTERNAL "libusb library")
+set(LIBUSB_BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libusb" FORCE)
+set(LIBUSB_INSTALL_TARGETS OFF CACHE BOOL "Install libusb" FORCE)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+add_subdirectory(libusb EXCLUDE_FROM_ALL)
+cmake_pop_check_state()
+set_property(TARGET usb-1.0 PROPERTY FOLDER "External Libraries")
+disable_project_warnings(usb-1.0)
