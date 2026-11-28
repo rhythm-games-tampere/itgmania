@@ -1559,8 +1559,10 @@ void Profile::SaveEditableDataToDir(std::string sDir) const {
   ini.SetValue("Editable", "WeightPounds", m_iWeightPounds);
   ini.SetValue("Editable", "Voomax", m_Voomax);
   ini.SetValue("Editable", "BirthYear", m_BirthYear);
+
   ini.SetValue(
       "Editable", "IgnoreStepCountCalories", m_IgnoreStepCountCalories);
+
   ini.SetValue("Editable", "IsMale", m_IsMale);
 
   ini.WriteFile(sDir + EDITABLE_INI);
@@ -1761,6 +1763,7 @@ ProfileLoadResult Profile::LoadEditableDataFromDir(std::string sDir) {
 
   ini.GetValue("Editable", "DisplayName", m_sDisplayName);
   ini.GetValue("Editable", "CharacterID", m_sCharacterID);
+
   ini.GetValue("Editable", "LastUsedHighScoreName", m_sLastUsedHighScoreName);
   ini.GetValue("Editable", "WeightPounds", m_iWeightPounds);
   ini.GetValue("Editable", "Voomax", m_Voomax);

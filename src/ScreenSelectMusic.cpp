@@ -472,6 +472,14 @@ void ScreenSelectMusic::Update(float fDeltaTime) {
 
   ScreenWithMenuElements::Update(fDeltaTime);
 
+  const std::string uid = m_nfcReader.TakeScan();
+
+  if (!uid.empty() && CanUseNFC()) {
+    Message scan("NFCCardScanned");
+    scan.SetParam("UID", uid);
+    MESSAGEMAN->Broadcast(scan);
+  }
+
   std::string songOrCoursePath = SYNCMAN->GetSongOrCourseToChangeTo();
 
   if (!songOrCoursePath.empty()) {
@@ -2148,6 +2156,130 @@ bool ScreenSelectMusic::can_open_options_list(PlayerNumber pn) {
   return true;
 }
 
+bool ScreenSelectMusic::CanUseNFC() {
+#ifdef WITH_NFC
+  if (USE_OPTIONS_LIST) {
+    FOREACH_PlayerNumber(pn) {
+      if (m_OptionsList[pn].IsOpened()) {
+        return false;
+      }
+    }
+  }
+
+  return SCREENMAN->GetTopScreen() == this && !IsTransitioning() &&
+         m_SelectionState == SelectionState_SelectingSong &&
+         !m_MusicWheel.WheelIsLocked();
+#else
+  return false;
+#endif
+}
+
+std::string ScreenSelectMusic::NFCProfile(const std::string& uid) const {
+  return PROFILEMAN->GetLocalProfileIDForNFC(uid);
+}
+
+bool ScreenSelectMusic::BindNFC(const std::string& uid, PlayerNumber pn) {
+  if (!CanUseNFC() || !GAMESTATE->IsHumanPlayer(pn)) {
+    return false;
+  }
+
+  return PROFILEMAN->BindNFCToProfile(uid, pn);
+}
+
+bool ScreenSelectMusic::SwitchNFCProfile(
+    const std::string& uid, PlayerNumber pn) {
+  if (!CanUseNFC()) {
+    return false;
+  }
+
+  // Unloading a memory-card profile can invalidate the selected edit chart.
+  if (PROFILEMAN->ProfileWasLoadedFromMemoryCard(pn)) {
+    return false;
+  }
+
+  const std::string id = NFCProfile(uid);
+
+  if (id.empty()) {
+    return false;
+  }
+
+  // Join first so a failed join leaves existing profiles intact.
+  if (!GAMESTATE->IsHumanPlayer(pn) &&
+      (!GAMESTATE->JoinInput(pn) || !GAMESTATE->IsHumanPlayer(pn))) {
+    return false;
+  }
+
+  // Joining can load a memory-card profile through PlayerJoined.
+  if (PROFILEMAN->ProfileWasLoadedFromMemoryCard(pn)) {
+    return false;
+  }
+
+  PlayerNumber source = PLAYER_INVALID;
+
+  FOREACH_HumanPlayer(other) {
+    if (PROFILEMAN->GetProfile(other) == PROFILEMAN->GetLocalProfile(id)) {
+      if (other == pn) {
+        LOG->Info(
+            "NFC: local profile %s is already active on P%d", id.c_str(),
+            pn + 1);
+
+        SCREENMAN->RefreshCreditsMessages();
+        return true;
+      }
+
+      source = other;
+    }
+  }
+
+  FOREACH_HumanPlayer(player) {
+    if (player == pn || player == source) {
+      GAMESTATE->SaveCurrentSettingsToProfile(player);
+      GAMESTATE->SavePlayerProfile(player);
+    }
+  }
+
+  if (source != PLAYER_INVALID) {
+    PROFILEMAN->UnloadProfile(source);
+    GAMESTATE->ResetPlayerOptions(source);
+
+    Message guest(MessageIDToString(Message_PlayerProfileSet));
+    guest.SetParam("Player", source);
+    MESSAGEMAN->Broadcast(guest);
+  }
+
+  PROFILEMAN->UnloadProfile(pn);
+  GAMESTATE->ResetPlayerOptions(pn);
+
+  if (!PROFILEMAN->LoadLocalProfileFromMachine(pn, id)) {
+    return false;
+  }
+
+  // Moving an already active profile keeps its existing session.
+  if (source == PLAYER_INVALID) {
+    PROFILEMAN->GetProfile(pn)->m_iTotalSessions++;
+  }
+
+  GAMESTATE->LoadCurrentSettingsFromProfile(pn);
+
+  Message changed(MessageIDToString(Message_PlayerProfileSet));
+  changed.SetParam("Player", pn);
+  MESSAGEMAN->Broadcast(changed);
+
+  if (USE_OPTIONS_LIST) {
+    FOREACH_PlayerNumber(player) m_OptionsList[player].Reset();
+  }
+
+  SCREENMAN->RefreshCreditsMessages();
+
+  LOG->Info(
+      "NFC: activated local profile %s on P%d (previous side: %d)", id.c_str(),
+      pn + 1, source == PLAYER_INVALID ? 0 : source + 1);
+
+  AfterMusicChange();
+
+  return true;
+}
+
 // lua start
 #include "LuaBinding.h"
 
@@ -2175,7 +2307,33 @@ class LunaScreenSelectMusic : public Luna<ScreenSelectMusic> {
     return 1;
   }
 
+  static int CanUseNFC(T* p, lua_State* L) {
+    lua_pushboolean(L, p->CanUseNFC());
+    return 1;
+  }
+
+  static int NFCProfile(T* p, lua_State* L) {
+    lua_pushstring(L, p->NFCProfile(SArg(1)).c_str());
+    return 1;
+  }
+
+  static int BindNFC(T* p, lua_State* L) {
+    lua_pushboolean(L, p->BindNFC(SArg(1), Enum::Check<PlayerNumber>(L, 2)));
+    return 1;
+  }
+
+  static int SwitchNFCProfile(T* p, lua_State* L) {
+    lua_pushboolean(
+        L, p->SwitchNFCProfile(SArg(1), Enum::Check<PlayerNumber>(L, 2)));
+
+    return 1;
+  }
+
   LunaScreenSelectMusic() {
+    ADD_METHOD(CanUseNFC);
+    ADD_METHOD(NFCProfile);
+    ADD_METHOD(BindNFC);
+    ADD_METHOD(SwitchNFCProfile);
     ADD_METHOD(GetGoToOptions);
     ADD_METHOD(GetMusicWheel);
     ADD_METHOD(OpenOptionsList);

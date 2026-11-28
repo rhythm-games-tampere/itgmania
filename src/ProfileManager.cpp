@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Character.h"
@@ -17,6 +18,7 @@
 #include "GameState.h"
 #include "Grade.h"
 #include "HighScore.h"
+#include "IniFile.h"
 #include "LuaManager.h"
 #include "MemoryCardManager.h"
 #include "PlayerNumber.h"
@@ -411,6 +413,63 @@ bool ProfileManager::SaveLocalProfile(std::string sProfileID) {
   std::string sDir = LocalProfileIDToDir(sProfileID);
   bool b = pProfile->SaveAllToDir(sDir, PREFSMAN->m_bSignProfileData);
   return b;
+}
+
+std::string ProfileManager::GetLocalProfileIDForNFC(
+    const std::string& uid) const {
+  if (uid.empty()) {
+    return "";
+  }
+
+  IniFile bindings;
+  std::string id;
+  if (!bindings.ReadFile(USER_PROFILES_DIR + "NFC.ini") ||
+      !bindings.GetValue("Cards", uid, id) || !GetLocalProfile(id)) {
+    return "";
+  }
+
+  return id;
+}
+
+bool ProfileManager::BindNFCToProfile(const std::string& uid, PlayerNumber pn) {
+  if (uid.empty()) {
+    return false;
+  }
+
+  const auto* profile = GetProfile(pn);
+
+  const auto it = std::find_if(
+      g_vLocalProfile.begin(), g_vLocalProfile.end(),
+      [profile](const auto& local) { return profile == &local.profile; });
+
+  if (it == g_vLocalProfile.end()) {
+    LOG->Warn(
+        "NFC: cannot bind card; selected player has no active local profile");
+
+    return false;
+  }
+
+  const std::string filename = USER_PROFILES_DIR + "NFC.ini";
+  IniFile bindings;
+  if (FILEMAN->IsAFile(filename) && !bindings.ReadFile(filename)) {
+    LOG->Warn("NFC: could not read bindings from %s", filename.c_str());
+    return false;
+  }
+
+  bindings.SetValue("Cards", uid, LocalProfileDirToID(it->sDir));
+
+  if (!bindings.WriteFile(filename)) {
+    LOG->Warn("NFC: could not save bindings to %s", filename.c_str());
+    return false;
+  }
+
+  FILEMAN->FlushDirCache(USER_PROFILES_DIR);
+
+  LOG->Info(
+      "NFC: bound card UID %s to local profile %s", uid.c_str(),
+      LocalProfileDirToID(it->sDir).c_str());
+
+  return true;
 }
 
 void ProfileManager::UnloadProfile(PlayerNumber pn) {

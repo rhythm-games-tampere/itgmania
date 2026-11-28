@@ -67,6 +67,8 @@ class ProfileManager {
       std::string sRootDir, std::string& sName) const;
   bool SaveProfile(PlayerNumber pn) const;
   bool SaveLocalProfile(std::string sProfileID);
+  std::string GetLocalProfileIDForNFC(const std::string& uid) const;
+  bool BindNFCToProfile(const std::string& uid, PlayerNumber pn);
   void UnloadProfile(PlayerNumber pn);
 
   void MergeLocalProfiles(const std::string& from_id, const std::string& to_id);

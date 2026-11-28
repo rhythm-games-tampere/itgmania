@@ -46,3 +46,7 @@
 	path = extern/stb
 	url = https://github.com/nothings/stb
 	shallow = true
+[submodule "extern/libnfc"]
+	path = extern/libnfc
+	url = https://github.com/maksimtech/libnfc.git
+	shallow = true
