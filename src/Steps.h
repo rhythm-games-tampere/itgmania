@@ -1,6 +1,7 @@
 #ifndef STEPS_H
 #define STEPS_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,10 @@
 #include "RageUtil_AutoPtr.h"
 #include "TechCounts.h"
 #include "TimingData.h"
+
+namespace LibParityAdapter {
+struct TechAnalysis;
+}
 
 class Profile;
 class NoteData;
@@ -213,13 +218,23 @@ class Steps {
   void CalculateRadarValues(
       float fMusicLengthSeconds, const NoteData& noteData);
 
-  void CalculateTechCounts(const NoteData& noteData);
+  // Tech counts and note annotations are analyzed in the background the first
+  // time something asks, then kept in the song's cache file. Returns true once
+  // they are in or the analysis failed; until then, with `queue`, makes sure
+  // the chart is queued. Main thread only.
+  bool UpdateTech(bool queue);
+  // Not cached, so it is tried again after a restart.
+  bool HasTechFailed() const { return Real()->m_bTechFailed; }
+  // false for steps types whose tech isn't analyzed.
+  bool IsTechSupported() const;
   const TechCounts& GetTechCounts(PlayerNumber pn) const {
     return Real()->m_TechCounts[pn];
   }
 
   void CalculateMeasureInfo(const NoteData& noteData);
   const std::vector<NoteAnnotation>& GetNoteAnnotations(PlayerNumber pn) const;
+  // GetNoteAnnotations without keeping the rows decompressed in memory.
+  std::vector<NoteAnnotation> DecodeNoteAnnotations(PlayerNumber pn) const;
   const std::vector<NoteAnnotationCache>& GetNoteAnnotationCaches() const;
   std::vector<std::vector<NoteAnnotation>> GetAllNoteAnnotations() const;
 
@@ -336,6 +351,9 @@ class Steps {
 
   /** @brief The tech stats used for each player */
   TechCounts m_TechCounts[NUM_PLAYERS];
+  // the analysis UpdateTech is waiting for
+  std::shared_ptr<LibParityAdapter::TechAnalysis> m_TechAnalysis;
+  bool m_bTechFailed = false;
 
   std::vector<std::vector<float>> m_NpsPerMeasure;
   std::vector<std::vector<int>> m_NotesPerMeasure;
