@@ -14,7 +14,10 @@
 #include "Steps.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -25,6 +28,7 @@
 #include "GameConstantsAndTypes.h"
 #include "GameManager.h"
 #include "GameState.h"
+#include "LibParityAdapter.h"
 #include "LuaManager.h"
 #include "MeasureInfo.h"
 #include "NoteData.h"
@@ -42,7 +46,6 @@
 #include "SongManager.h"
 #include "StdString.h"
 #include "StepParityDatastructs.h"
-#include "StepParityGenerator.h"
 #include "StepsUtil.h"
 #include "TechCounts.h"
 #include "TimingData.h"
@@ -54,67 +57,6 @@
 
 // For hashing hart keys - Mina
 #include "CryptManager.h"
-
-std::optional<StepParity::StageLayout> getLayout(StepsType ty) {
-  switch (ty) {
-    case StepsType_dance_single:
-      return StepParity::StageLayout(
-          StepsType_dance_single,
-          {
-              {0, 1},  // Left
-              {1, 0},  // Down
-              {1, 2},  // Up
-              {2, 1}   // Right
-          },
-          {2}, {1}, {0, 3});
-
-    case StepsType_dance_couple:
-      return StepParity::StageLayout(
-          StepsType_dance_couple,
-          {
-              {0, 1},  // Left
-              {1, 0},  // Down
-              {1, 2},  // Up
-              {2, 1}   // Right
-          },
-          {2}, {1}, {0, 3});
-
-    case StepsType_dance_double:
-      return StepParity::StageLayout(
-          StepsType_dance_double,
-          {
-              {0, 1},  // P1 Left
-              {1, 0},  // P1 Down
-              {1, 2},  // P1 Up
-              {2, 1},  // P1 Right
-
-              {3, 1},  // P2 Left
-              {4, 0},  // P2 Down
-              {4, 2},  // P2 Up
-              {5, 1}   // P2 Right
-          },
-          {2, 6}, {1, 5}, {0, 3, 4, 7});
-
-    case StepsType_dance_routine:
-      return StepParity::StageLayout(
-          StepsType_dance_routine,
-          {
-              {0, 1},  // P1 Left
-              {1, 0},  // P1 Down
-              {1, 2},  // P1 Up
-              {2, 1},  // P1 Right
-
-              {3, 1},  // P2 Left
-              {4, 0},  // P2 Down
-              {4, 2},  // P2 Up
-              {5, 1}   // P2 Right
-          },
-          {2, 6}, {1, 5}, {0, 3, 4, 7});
-
-    default:
-      return std::nullopt;
-  }
-}
 
 static const char* DisplayBPMNames[] = {
     "Actual",
@@ -245,6 +187,62 @@ void Steps::SetNoteData(const NoteData& noteDataNew) {
 
   m_sNoteDataCompressed = std::string();
   m_iHash = 0;
+  m_TechAnalysis.reset();
+  m_bTechFailed = false;
+}
+
+bool Steps::IsTechSupported() const {
+  return LibParityAdapter::SupportsStepsType(Real()->m_StepsType);
+}
+
+bool Steps::UpdateTech(bool queue) {
+  if (parent != nullptr) {
+    return const_cast<Steps*>(parent)->UpdateTech(queue);
+  }
+  if (!LibParityAdapter::SupportsStepsType(m_StepsType) || m_bTechFailed ||
+      m_TechCounts[PLAYER_1][0] != TECHCOUNTS_VAL_UNKNOWN) {
+    return true;
+  }
+
+  if (m_TechAnalysis == nullptr) {
+    if (!queue) {
+      return false;
+    }
+    m_TechAnalysis = LibParityAdapter::QueueAnalysis(
+        std::make_unique<Steps>(*this), *GetTimingData());
+    return false;
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(m_TechAnalysis->mutex);
+    if (!m_TechAnalysis->done) {
+      return false;
+    }
+  }
+
+  // It is done, so the background thread no longer touches it.
+  if (m_TechAnalysis->failed) {
+    m_TechAnalysis.reset();
+    m_bTechFailed = true;
+    return true;
+  }
+  m_NoteAnnotations.clear();
+  for (std::vector<NoteAnnotation>& rows : m_TechAnalysis->annotations) {
+    NoteAnnotationCache annotations;
+    annotations.decompressed = std::move(rows);
+    annotations.Compress();
+    m_NoteAnnotations.push_back(annotations);
+  }
+  const std::vector<TechCounts>& counts = m_TechAnalysis->counts;
+  FOREACH_PlayerNumber(pn) {
+    m_TechCounts[pn] = counts[std::min<size_t>(pn, counts.size() - 1)];
+  }
+  m_TechAnalysis.reset();
+  if (m_pSong != nullptr && !WasLoadedFromProfile() &&
+      !GAMESTATE->m_bInStepEditor) {
+    m_pSong->UpdateCacheFile();
+  }
+  return true;
 }
 
 void Steps::GetNoteData(NoteData& noteDataOut) const {
@@ -353,7 +351,11 @@ void Steps::CalculateStepStats(float fMusicLengthSeconds) {
   NoteData tempNoteData;
   this->GetNoteData(tempNoteData);
   this->CalculateRadarValues(fMusicLengthSeconds, tempNoteData);
-  this->CalculateTechCounts(tempNoteData);
+  // Tech is analyzed on request (UpdateTech).
+  FOREACH_PlayerNumber(pn) m_TechCounts[pn].MakeUnknown();
+  m_NoteAnnotations.clear();
+  m_TechAnalysis.reset();
+  m_bTechFailed = false;
   this->CalculateMeasureInfo(tempNoteData);
   this->CalculateGrooveStatsHash(tempNoteData);
 }
@@ -389,54 +391,6 @@ void Steps::CalculateRadarValues(
     NoteDataUtil::CalculateRadarValues(
         tempNoteData, fMusicLengthSeconds, timing, m_RadarValues[0]);
     std::fill_n(m_RadarValues + 1, NUM_PLAYERS - 1, m_RadarValues[0]);
-  }
-}
-
-void Steps::CalculateTechCounts(const NoteData& tempNoteData) {
-  if (parent != nullptr) {
-    return;
-  }
-
-  FOREACH_PlayerNumber(pn) m_TechCounts[pn].Zero();
-
-  const std::optional<StepParity::StageLayout> layout =
-      getLayout(this->m_StepsType);
-  // If we don't have a valid layout for this StepsType, then don't even
-  // bother
-  if (!layout) {
-    return;
-  }
-  TimingData* timing = this->GetTimingData();
-
-  std::vector<NoteData> splitNoteData;
-  if (NoteDataUtil::SplitCompositeOrStackedNoteData(
-          tempNoteData, splitNoteData, m_StepsType)) {
-    FOREACH_PlayerNumber(pn) {
-      StepParity::StepParityGenerator gen{&*layout, timing};
-      gen.analyzeNoteData(splitNoteData[pn]);
-
-      std::vector<NoteAnnotation> tempNoteAnnotations;
-      TechCounts::CalculateTechCountsFromRows(
-          gen.rows, &*layout, m_TechCounts[pn], tempNoteAnnotations);
-
-      NoteAnnotationCache cachedAnnotations;
-      cachedAnnotations.decompressed = tempNoteAnnotations;
-      cachedAnnotations.Compress();
-      m_NoteAnnotations.push_back(cachedAnnotations);
-    }
-  } else {
-    StepParity::StepParityGenerator gen{&*layout, timing};
-    gen.analyzeNoteData(tempNoteData);
-
-    std::vector<NoteAnnotation> tempNoteAnnotations;
-    TechCounts::CalculateTechCountsFromRows(
-        gen.rows, &*layout, m_TechCounts[0], tempNoteAnnotations);
-    std::fill_n(m_TechCounts + 1, NUM_PLAYERS - 1, m_TechCounts[0]);
-
-    NoteAnnotationCache cachedAnnotations;
-    cachedAnnotations.decompressed = tempNoteAnnotations;
-    cachedAnnotations.Compress();
-    m_NoteAnnotations.push_back(cachedAnnotations);
   }
 }
 
@@ -990,6 +944,22 @@ const std::vector<NoteAnnotation>& Steps::GetNoteAnnotations(
   }
 }
 
+std::vector<NoteAnnotation> Steps::DecodeNoteAnnotations(
+    PlayerNumber pn) const {
+  const std::vector<NoteAnnotationCache>& caches = Real()->m_NoteAnnotations;
+  if (caches.empty()) {
+    return {};
+  }
+  const NoteAnnotationCache& cache =
+      caches[caches.size() <= static_cast<size_t>(pn) ? 0 : pn];
+  if (!cache.decompressed.empty()) {
+    return cache.decompressed;
+  }
+  std::vector<NoteAnnotation> rows;
+  NoteAnnotation::FromString(cache.compressed, rows);
+  return rows;
+}
+
 const std::vector<NoteAnnotationCache>& Steps::GetNoteAnnotationCaches() const {
   return m_NoteAnnotations;
 }
@@ -1051,6 +1021,7 @@ class LunaSteps : public Luna<Steps> {
     if (!lua_isnil(L, 1)) {
       pn = Enum::Check<PlayerNumber>(L, 1);
     }
+    p->UpdateTech(true);
     TechCounts& ts = const_cast<TechCounts&>(p->GetTechCounts(pn));
     ts.PushSelf(L);
     return 1;
@@ -1202,6 +1173,7 @@ class LunaSteps : public Luna<Steps> {
   }
 
   static int GetNoteAnnotations(T* p, lua_State* L) {
+    p->UpdateTech(true);
     const std::vector<NoteAnnotation> rows = p->GetNoteAnnotations(PLAYER_1);
 
     lua_createtable(L, static_cast<int>(rows.size()), 0);
@@ -1235,7 +1207,69 @@ class LunaSteps : public Luna<Steps> {
       }
       lua_settable(L, -3);
 
+      lua_createtable(L, 0, 0);
+      int codeIndex = 1;
+      for (int t = 0; rows[i].parityTechs >> t; t++) {
+        const char* code = LibParityAdapter::TechCode(t);
+        if (rows[i].parityTechs >> t & 1 && code != nullptr) {
+          lua_pushstring(L, code);
+          lua_rawseti(L, -2, codeIndex++);
+        }
+      }
+      lua_setfield(L, -2, "techCodes");
+
       lua_rawseti(L, -2, i + 1);
+    }
+    return 1;
+  }
+
+  DEFINE_METHOD(IsTechSupported, IsTechSupported())
+
+  // GetTechProfile(pn, queue = true): { [code] = { {measure, occurrences},
+  // ... } } with libparity tech codes ("XO"), measures 1-based (measure 1
+  // starts at beat 0) and ascending, measures without the tech left out.
+  // nil while the chart is not analyzed yet (see UpdateTech); with
+  // queue = false it is only looked up, not queued. false when the analysis
+  // failed.
+  static int GetTechProfile(T* p, lua_State* L) {
+    PlayerNumber pn = PLAYER_1;
+    if (!lua_isnoneornil(L, 1)) {
+      pn = Enum::Check<PlayerNumber>(L, 1);
+    }
+    const bool queue = lua_isnoneornil(L, 2) || lua_toboolean(L, 2);
+    if (!p->UpdateTech(queue)) {
+      lua_pushnil(L);
+      return 1;
+    }
+    if (p->HasTechFailed()) {
+      lua_pushboolean(L, false);
+      return 1;
+    }
+    std::map<int, std::map<int, int>> bins;
+    for (const NoteAnnotation& row : p->DecodeNoteAnnotations(pn)) {
+      for (int t = 0; row.parityTechs >> t; t++) {
+        if (row.parityTechs >> t & 1) {
+          bins[t][static_cast<int>(std::floor(row.beat / 4)) + 1]++;
+        }
+      }
+    }
+    lua_createtable(L, 0, static_cast<int>(bins.size()));
+    for (const auto& [tech, measures] : bins) {
+      const char* code = LibParityAdapter::TechCode(tech);
+      if (code == nullptr) {
+        continue;
+      }
+      lua_createtable(L, static_cast<int>(measures.size()), 0);
+      int i = 1;
+      for (const auto& [measure, count] : measures) {
+        lua_createtable(L, 2, 0);
+        lua_pushinteger(L, measure);
+        lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, count);
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, i++);
+      }
+      lua_setfield(L, -2, code);
     }
     return 1;
   }
@@ -1277,6 +1311,8 @@ class LunaSteps : public Luna<Steps> {
     ADD_METHOD(GetGrooveStatsHash);
     ADD_METHOD(GetGrooveStatsHashVersion);
     ADD_METHOD(GetNoteAnnotations);
+    ADD_METHOD(GetTechProfile);
+    ADD_METHOD(IsTechSupported);
   }
 };
 

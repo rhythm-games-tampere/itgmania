@@ -50,3 +50,7 @@
 	path = extern/libnfc
 	url = https://github.com/maksimtech/libnfc.git
 	shallow = true
+[submodule "extern/libparity"]
+	path = extern/libparity
+	url = https://github.com/quvide/libparity.git
+	shallow = true

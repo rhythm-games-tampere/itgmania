@@ -136,6 +136,10 @@ class Song {
    * @return its success or failure. */
   bool SaveToCacheFile();
   /**
+   * @brief Rewrite the Song's cache file, if it has one, after its Steps
+   * gained data that is computed after loading. */
+  void UpdateCacheFile();
+  /**
    * @brief Save the current Song to a SM file.
    * @return its success or failure. */
   bool SaveToSMFile();

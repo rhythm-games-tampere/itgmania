@@ -6,6 +6,8 @@
 
 #include "mbedtls/base64.h"
 
+static const size_t ANNOTATION_BYTES = 13;
+
 int base64_encode(const std::vector<uint8_t>& input, std::string& output) {
   size_t out_len = 0;
   // First call with null output to get required buffer size
@@ -55,15 +57,16 @@ static void MakeStandardBase64(std::string& s) {
 }
 
 /**
- * Serializes a NoteAnnotation into an 11-byte representation
+ * Serializes a NoteAnnotation into a 13-byte representation
  *
  * bytes 1-4: beat
  * bytes 5-9: whereTheFeetAre
  * bytes 10-11: tech bitmask
+ * bytes 12-13: libparity tech bitmask
  */
 void SerializeAnnotation(const NoteAnnotation& ann, std::vector<uint8_t>& out) {
   size_t offset = out.size();
-  out.resize(offset + 11);
+  out.resize(offset + ANNOTATION_BYTES);
 
   // 4 bytes: beat (float)
   std::memcpy(&out[offset], &ann.beat, 4);
@@ -83,6 +86,9 @@ void SerializeAnnotation(const NoteAnnotation& ann, std::vector<uint8_t>& out) {
   }
   out[offset++] = techMask & 0xFF;
   out[offset++] = (techMask >> 8) & 0xFF;
+
+  out[offset++] = ann.parityTechs & 0xFF;
+  out[offset++] = (ann.parityTechs >> 8) & 0xFF;
 }
 
 NoteAnnotation DeserializeAnnotation(const uint8_t* buf) {
@@ -107,6 +113,9 @@ NoteAnnotation DeserializeAnnotation(const uint8_t* buf) {
       ann.tech.push_back(static_cast<TechCountsCategory>(i));
     }
   }
+  offset += 2;
+
+  ann.parityTechs = buf[offset] | (buf[offset + 1] << 8);
 
   return ann;
 }
@@ -119,25 +128,25 @@ void NoteAnnotation::FromString(
   out.clear();
   int decode_result = base64_decode(inputCopy, raw);
 
-  if (decode_result != 0 || raw.size() % 11 != 0) {
+  if (decode_result != 0 || raw.size() % ANNOTATION_BYTES != 0) {
     LOG->Warn(
         "Could not decode NoteAnnotations string. decode_result=%d, raw.size() "
-        "mod 11 = %zu",
-        decode_result, raw.size() % 11);
+        "mod %zu = %zu",
+        decode_result, ANNOTATION_BYTES, raw.size() % ANNOTATION_BYTES);
     return;
   }
 
-  size_t annotationCount = raw.size() / 11;
+  size_t annotationCount = raw.size() / ANNOTATION_BYTES;
   out.reserve(annotationCount);
 
   for (size_t i = 0; i < annotationCount; i++) {
-    out.push_back(DeserializeAnnotation(&raw[i * 11]));
+    out.push_back(DeserializeAnnotation(&raw[i * ANNOTATION_BYTES]));
   }
 }
 
 std::string NoteAnnotation::ToString(std::vector<NoteAnnotation>& annotations) {
   std::vector<uint8_t> raw;
-  raw.reserve(annotations.size() * 11);
+  raw.reserve(annotations.size() * ANNOTATION_BYTES);
   for (const auto& ann : annotations) {
     SerializeAnnotation(ann, raw);
   }

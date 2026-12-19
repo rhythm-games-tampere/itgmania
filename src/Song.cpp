@@ -66,7 +66,7 @@
  * @brief The internal version of the cache for StepMania.
  *
  * Increment this value to invalidate the current cache. */
-const int FILE_CACHE_VERSION = 232;
+const int FILE_CACHE_VERSION = 233;
 
 /** @brief How long does a song sample last by default? */
 const float DEFAULT_MUSIC_SAMPLE_LENGTH = 12.f;
@@ -1359,6 +1359,16 @@ bool Song::SaveToCacheFile() {
   SONGINDEX->AddCacheIndex(m_sSongDir, GetHashForDirectory(m_sSongDir));
   const std::string sPath = GetCacheFilePath();
   return SaveToSSCFile(sPath, true);
+}
+
+void Song::UpdateCacheFile() {
+  if (WasLoadedFromProfile() || SONGMAN->IsGroupNeverCached(m_sGroupName)) {
+    return;
+  }
+  const std::string sPath = GetCacheFilePath();
+  if (DoesFileExist(sPath)) {
+    SaveToSSCFile(sPath, true);
+  }
 }
 
 bool Song::SaveToDWIFile() {

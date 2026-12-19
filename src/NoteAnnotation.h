@@ -11,6 +11,9 @@ struct NoteAnnotation {
   float beat;
   std::vector<int8_t> whereTheFeetAre;
   std::vector<TechCountsCategory> tech;
+  // a bit per libparity tech (LibParityAdapter::TechCode); mine-only rows carry
+  // only these
+  uint16_t parityTechs = 0;
 
   static void FromString(
       const std::string& input, std::vector<NoteAnnotation>& out);
