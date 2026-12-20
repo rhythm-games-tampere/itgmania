@@ -436,6 +436,16 @@ bool ProfileManager::BindNFCToProfile(const std::string& uid, PlayerNumber pn) {
     return false;
   }
 
+  // 4-byte UIDs starting with 08 are random IDs.
+  if (uid.size() == 8 && uid.compare(0, 2, "08") == 0) {
+    LOG->Warn(
+        "NFC: cannot bind card UID %s; it is a random ID that changes on "
+        "every scan",
+        uid.c_str());
+
+    return false;
+  }
+
   const auto* profile = GetProfile(pn);
 
   const auto it = std::find_if(
